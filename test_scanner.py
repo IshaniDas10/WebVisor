@@ -1,45 +1,100 @@
 
-from scanner.headers import scan_security_headers
+from unittest.mock import MagicMock, patch
 
-target = "https://example.com"
+import pytest
+import requests
 
-results = scan_security_headers(target)
+from scanner.headers import scan_security_headers, SECURITY_HEADERS
 
-print("\n===== WebVisor Security Scan =====")
 
-if "error" in results:
-    print("Scan failed:", results["error"])
+def create_mock_response(status_code=200, headers=None):
+    """Create a fake HTTP response for scanner tests."""
+    response = MagicMock()
 
-else:
-    print("Target:", results["final_url"])
-    print("Status code:", results["status_code"])
+    response.status_code = status_code
+    response.headers = headers or {}
 
-    # Display security headers
-    print("\n===== Security Headers =====")
+    response.raw.headers.getlist.return_value = []
 
-    for header, details in results["headers"].items():
+    return response
 
-        print(f"\n{header}: {details['status']}")
 
-        if details["value"]:
-            print("Value:", details["value"])
+def test_scanner_blocks_invalid_url():
+    with patch("scanner.headers.requests.get") as mock_get:
+        result = scan_security_headers("http://127.0.0.1")
 
-        print("Recommendation:", details["recommendation"])
+    assert "error" in result
+    mock_get.assert_not_called()
 
-    # Display cookie security results
-    print("\n===== Cookie Security Check =====")
 
-    if not results["cookies"]:
-        print("No cookies were set by the target website.")
+@patch("scanner.headers.requests.get")
+def test_scanner_detects_missing_security_headers(mock_get):
+    response = create_mock_response()
+    mock_get.return_value = response
 
-    else:
-        for cookie in results["cookies"]:
+    result = scan_security_headers("https://example.com")
 
-            print(f"\nCookie: {cookie['name']}")
-            print("Status:", cookie["status"])
-            print("Secure:", cookie.get("secure"))
-            print("HttpOnly:", cookie.get("httponly"))
-            print("SameSite:", cookie.get("samesite"))
+    assert result["status_code"] == 200
+    assert result["final_url"] == "https://example.com"
 
-            for issue in cookie["issues"]:
-                print("Issue:", issue)
+    for header in SECURITY_HEADERS:
+        assert result["headers"][header]["status"] == "Missing"
+
+    assert result["cookies"] == []
+    response.close.assert_called_once()
+
+
+@patch("scanner.headers.requests.get")
+def test_scanner_handles_connection_error(mock_get):
+    mock_get.side_effect = requests.RequestException(
+        "Connection failed"
+    )
+
+    result = scan_security_headers("https://example.com")
+
+    assert "error" in result
+    assert result["error"] == (
+        "Unable to connect to the target website."
+    )
+
+
+@patch("scanner.headers.requests.get")
+def test_scanner_blocks_unsafe_redirect(mock_get):
+    response = create_mock_response(
+        status_code=302,
+        headers={"Location": "http://127.0.0.1"}
+    )
+
+    mock_get.return_value = response
+
+    result = scan_security_headers("https://example.com")
+
+    assert "error" in result
+    assert "Unsafe redirect blocked" in result["error"]
+
+    mock_get.assert_called_once()
+    response.close.assert_called_once()
+
+
+@patch("scanner.headers.requests.get")
+def test_scanner_follows_safe_redirect(mock_get):
+    redirect_response = create_mock_response(
+        status_code=302,
+        headers={"Location": "https://example.com/home"}
+    )
+
+    final_response = create_mock_response(status_code=200)
+
+    mock_get.side_effect = [
+        redirect_response,
+        final_response
+    ]
+
+    result = scan_security_headers("https://example.com")
+
+    assert result["status_code"] == 200
+    assert result["final_url"] == "https://example.com/home"
+
+    assert mock_get.call_count == 2
+    redirect_response.close.assert_called_once()
+    final_response.close.assert_called_once()

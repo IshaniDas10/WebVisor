@@ -1,11 +1,91 @@
 
 import { useState } from "react";
-import { FileText, Globe, ArrowUpRight } from "lucide-react";
+import { Globe, ArrowUpRight, Download } from "lucide-react";
+import jsPDF from "jspdf";
 import { getScanHistory } from "../services/scanHistory";
 
 function Reports() {
   const [reports] = useState(getScanHistory);
   const [selectedReport, setSelectedReport] = useState(null);
+
+  function exportJSON(item) {
+    if (!item) return;
+
+    const data = JSON.stringify(item.report, null, 2);
+    const blob = new Blob([data], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `webvisor-${new URL(item.target).hostname}-report.json`;
+
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+
+    URL.revokeObjectURL(url);
+  }
+
+  function exportPDF(item) {
+    if (!item) return;
+
+    const doc = new jsPDF();
+    const report = item.report;
+    const pageWidth = doc.internal.pageSize.getWidth();
+    const pageHeight = doc.internal.pageSize.getHeight();
+    const margin = 15;
+    const contentWidth = pageWidth - margin * 2;
+    let y = 20;
+
+    function addText(text, fontSize = 10, gap = 7) {
+      doc.setFontSize(fontSize);
+
+      const lines = doc.splitTextToSize(
+        String(text ?? "N/A"),
+        contentWidth
+      );
+
+      if (y + lines.length * 6 > pageHeight - margin) {
+        doc.addPage();
+        y = 20;
+      }
+
+      doc.text(lines, margin, y);
+      y += lines.length * 6 + gap;
+    }
+
+    doc.setFont("helvetica", "bold");
+    addText("WEBVISOR SECURITY REPORT", 18, 12);
+
+    doc.setFont("helvetica", "normal");
+    addText(`Target: ${item.target}`);
+    addText(`Scan Date: ${new Date(item.scannedAt).toLocaleString()}`);
+    addText(`Risk Score: ${item.score}/100`);
+    addText(`Risk Rating: ${item.rating}`);
+    addText(`HTTP Status: ${report.status_code}`);
+    addText(`TLS Status: ${report.ssl.status}`, 10, 12);
+
+    doc.setFont("helvetica", "bold");
+    addText("SECURITY FINDINGS", 14, 8);
+
+    doc.setFont("helvetica", "normal");
+
+    const findings = report.risk.findings || [];
+
+    if (findings.length === 0) {
+      addText("No security findings were reported.");
+    } else {
+      findings.forEach((finding, index) => {
+        addText(`${index + 1}. ${finding.name}`, 11, 3);
+        addText(`Severity: ${finding.severity}`);
+        addText(`Issue: ${finding.issue}`);
+        addText(`Recommendation: ${finding.recommendation}`, 10, 10);
+      });
+    }
+
+    const hostname = new URL(item.target).hostname;
+    doc.save(`webvisor-${hostname}-report.pdf`);
+  }
 
   return (
     <section className="reports-page">
@@ -50,6 +130,7 @@ function Reports() {
 
                 <div className="scan-result">
                   <strong>{item.score}/100</strong>
+
                   <span
                     className={`result-status ${item.rating.toLowerCase()}`}
                   >
@@ -61,6 +142,20 @@ function Reports() {
                     onClick={() => setSelectedReport(item)}
                   >
                     View <ArrowUpRight size={14} />
+                  </button>
+
+                  <button
+                    className="view-label"
+                    onClick={() => exportJSON(item)}
+                  >
+                    <Download size={14} /> JSON
+                  </button>
+
+                  <button
+                    className="view-label"
+                    onClick={() => exportPDF(item)}
+                  >
+                    <Download size={14} /> PDF
                   </button>
                 </div>
               </div>
