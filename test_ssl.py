@@ -195,3 +195,87 @@ def test_hostname_verification_failure(
 
     assert result["status"] == "Invalid"
     assert result["verify_message"] == "Hostname mismatch"
+
+@patch("scanner.ssl_checker.resolve_public_addresses")
+@patch("scanner.ssl_checker.socket.create_connection")
+def test_dns_resolution_failure(mock_connection, mock_resolve):
+    mock_resolve.return_value = (
+        False, "Could not resolve the website hostname.",
+        None, None, []
+    )
+
+    result = check_ssl("https://example.com")
+
+    assert result["status"] == "Error"
+    mock_connection.assert_not_called()
+
+
+@patch("scanner.ssl_checker.resolve_public_addresses")
+@patch("scanner.ssl_checker.socket.create_connection")
+def test_empty_dns_response(mock_connection, mock_resolve):
+    mock_resolve.return_value = (
+        True, "URL is valid.", "example.com", 443, []
+    )
+
+    result = check_ssl("https://example.com")
+
+    assert result["status"] == "Error"
+    assert result["message"] == (
+        "Could not resolve the website hostname."
+    )
+    mock_connection.assert_not_called()
+
+
+@patch("scanner.ssl_checker.resolve_public_addresses")
+@patch("scanner.ssl_checker.socket.create_connection")
+@patch("scanner.ssl_checker.ssl.create_default_context")
+def test_socket_closes_after_successful_tls(
+    mock_context, mock_connection, mock_resolve
+):
+    mock_resolve.return_value = public_resolution(
+        "https://example.com"
+    )
+
+    context, mock_socket, secure_socket = setup_mock_tls()
+    mock_context.return_value = context
+    mock_connection.return_value = mock_socket
+
+    expiry = datetime.now(timezone.utc) + timedelta(days=365)
+    secure_socket.getpeercert.return_value = {
+        "notAfter": expiry.strftime("%b %d %H:%M:%S %Y %Z")
+    }
+
+    result = check_ssl("https://example.com")
+
+    assert result["status"] == "Valid"
+    mock_socket.__exit__.assert_called_once()
+    context.wrap_socket.return_value.__exit__.assert_called_once()
+
+
+@patch("scanner.ssl_checker.resolve_public_addresses")
+@patch("scanner.ssl_checker.socket.create_connection")
+@patch("scanner.ssl_checker.ssl.create_default_context")
+def test_socket_closes_after_certificate_failure(
+    mock_context, mock_connection, mock_resolve
+):
+    mock_resolve.return_value = public_resolution(
+        "https://example.com"
+    )
+
+    context, mock_socket, secure_socket = setup_mock_tls()
+    mock_context.return_value = context
+    mock_connection.return_value = mock_socket
+
+    error = ssl.SSLCertVerificationError(
+        1, "certificate verification failed"
+    )
+    error.verify_code = 10
+    error.verify_message = "Certificate verification failed"
+
+    context.wrap_socket.return_value.__enter__.side_effect = error
+
+    result = check_ssl("https://example.com")
+
+    assert result["status"] == "Invalid"
+    assert result["verify_code"] == 10
+    mock_socket.__exit__.assert_called_once()

@@ -81,3 +81,61 @@ def test_cookie_domain_and_path():
 
     assert result[0]["domain"] == "example.com"
     assert result[0]["path"] == "/account"
+
+def test_cookie_attributes_are_case_insensitive():
+    headers = [
+        "session=abc123; secure; httponly; samesite=strict"
+    ]
+
+    result = analyze_cookies(headers)
+
+    assert len(result) == 1
+    assert result[0]["status"] == "Configured"
+    assert result[0]["secure"] is True
+    assert result[0]["httponly"] is True
+    assert result[0]["samesite"].lower() == "strict"
+
+
+def test_multiple_cookie_headers():
+    headers = [
+        "session=abc; Secure; HttpOnly; SameSite=Strict",
+        "theme=dark; Secure; SameSite=Lax"
+    ]
+
+    result = analyze_cookies(headers)
+
+    assert len(result) == 2
+    assert result[0]["name"] == "session"
+    assert result[1]["name"] == "theme"
+
+
+def test_malformed_cookie_header():
+    headers = ["=invalid-cookie"]
+
+    result = analyze_cookies(headers)
+
+    assert result == []
+
+
+def test_cookie_with_empty_value():
+    headers = [
+        "session=; Secure; HttpOnly; SameSite=Strict"
+    ]
+
+    result = analyze_cookies(headers)
+
+    assert len(result) == 1
+    assert result[0]["name"] == "session"
+    assert result[0]["status"] == "Configured"
+
+
+def test_samesite_none_with_secure():
+    headers = [
+        "session=abc123; Secure; HttpOnly; SameSite=None"
+    ]
+
+    result = analyze_cookies(headers)
+
+    assert result[0]["status"] == "Configured"
+    assert result[0]["samesite"] == "None"
+    assert result[0]["issues"] == []

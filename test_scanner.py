@@ -189,3 +189,72 @@ def test_scanner_follows_safe_redirect(
 
     final_response.close.assert_called_once()
     final_pool.close.assert_called_once()
+
+@patch("scanner.headers._request_pinned")
+@patch("scanner.headers.resolve_public_addresses")
+def test_scanner_follows_relative_redirect(
+    mock_resolve,
+    mock_request
+):
+    mock_resolve.side_effect = [
+        public_resolution("https://example.com"),
+        public_resolution("https://example.com/dashboard")
+    ]
+
+    redirect_response = create_mock_response(
+        status=302,
+        headers={"Location": "/dashboard"}
+    )
+
+    final_response = create_mock_response(status=200)
+
+    mock_request.side_effect = [
+        (redirect_response, MagicMock()),
+        (final_response, MagicMock())
+    ]
+
+    result = scan_security_headers("https://example.com")
+
+    assert result["status_code"] == 200
+    assert result["final_url"] == "https://example.com/dashboard"
+
+    assert mock_resolve.call_count == 2
+    assert mock_request.call_count == 2
+
+
+@patch("scanner.headers._request_pinned")
+@patch("scanner.headers.resolve_public_addresses")
+def test_scanner_stops_after_redirect_limit(
+    mock_resolve,
+    mock_request
+):
+    mock_resolve.side_effect = [
+        public_resolution("https://example.com")
+        for _ in range(6)
+    ]
+
+    responses_and_pools = []
+
+    for number in range(6):
+        response = create_mock_response(
+            status=302,
+            headers={"Location": f"/redirect-{number + 1}"}
+        )
+
+        pool = MagicMock()
+        responses_and_pools.append((response, pool))
+
+    mock_request.side_effect = responses_and_pools
+
+    result = scan_security_headers("https://example.com")
+
+    assert result["error"] == (
+        "Too many redirects. Scan stopped."
+    )
+
+    assert mock_request.call_count == 6
+    assert mock_resolve.call_count == 6
+
+    for response, pool in responses_and_pools:
+        response.close.assert_called_once()
+        pool.close.assert_called_once()

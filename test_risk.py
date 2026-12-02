@@ -150,3 +150,88 @@ def test_security_rating(headers, expected_rating):
     result = calculate_security_score({"headers": headers})
 
     assert result["rating"] == expected_rating
+
+def test_score_boundary_at_90():
+    headers = {
+        "X-Frame-Options": {
+            "status": "Review"
+        }
+    }
+
+    result = calculate_security_score({"headers": headers})
+
+    assert result["score"] == 92
+    assert result["rating"] == "Excellent"
+
+
+def test_score_boundary_at_75():
+    headers = {
+        "Content-Security-Policy": {"status": "Missing"},
+        "X-Frame-Options": {"status": "Review"}
+    }
+
+    result = calculate_security_score({"headers": headers})
+
+    assert result["score"] == 77
+    assert result["rating"] == "Good"
+
+
+def test_unknown_header_status_does_not_create_finding():
+    scan_results = {
+        "headers": {
+            "X-Frame-Options": {
+                "status": "Configured"
+            }
+        }
+    }
+
+    result = calculate_security_score(scan_results)
+
+    assert result["score"] == 100
+    assert result["total_findings"] == 0
+
+
+def test_missing_optional_scan_sections():
+    result = calculate_security_score({
+        "headers": {},
+        "cookies": []
+    })
+
+    assert result["score"] == 100
+    assert result["total_findings"] == 0
+
+
+def test_all_severity_counts_are_returned():
+    result = calculate_security_score({})
+
+    assert result["severity_counts"] == {
+        "High": 0,
+        "Medium": 0,
+        "Low": 0
+    }
+
+@pytest.mark.parametrize(
+    "scan_results",
+    [
+        {"headers": None},
+        {"cookies": None},
+        {"ssl": None},
+    ],
+)
+def test_invalid_scan_section_types_raise_value_error(scan_results):
+    with pytest.raises(ValueError):
+        calculate_security_score(scan_results)
+
+
+def test_non_dictionary_scan_results_raise_value_error():
+    with pytest.raises(ValueError):
+        calculate_security_score(None)
+
+
+def test_invalid_header_details_raise_value_error():
+    with pytest.raises(ValueError):
+        calculate_security_score({
+            "headers": {
+                "Content-Security-Policy": None
+            }
+        })

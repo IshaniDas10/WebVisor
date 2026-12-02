@@ -1,17 +1,60 @@
 
 def calculate_security_score(scan_results):
-
     """
     Calculate a heuristic website security score out of 100.
 
     This score evaluates only the checks performed by WebVisor.
     It is not a complete measurement of website security.
+
+    Raises:
+        ValueError: If scan results contain invalid data structures.
     """
+
+    # --------------------------------
+    # 0. Validate input structures
+    # --------------------------------
+
+    if not isinstance(scan_results, dict):
+        raise ValueError("Scan results must be a dictionary.")
+
+    headers = scan_results.get("headers", {})
+    cookies = scan_results.get("cookies", [])
+    ssl_result = scan_results.get("ssl", {})
+
+    if not isinstance(headers, dict):
+        raise ValueError("Headers must be a dictionary.")
+
+    if not isinstance(cookies, list):
+        raise ValueError("Cookies must be a list.")
+
+    if not isinstance(ssl_result, dict):
+        raise ValueError("SSL results must be a dictionary.")
+
+    for header, details in headers.items():
+        if not isinstance(details, dict):
+            raise ValueError(
+                f"Details for header '{header}' must be a dictionary."
+            )
+
+    for cookie in cookies:
+        if not isinstance(cookie, dict):
+            raise ValueError("Each cookie must be a dictionary.")
+
+        issues = cookie.get("issues", [])
+
+        if not isinstance(issues, list):
+            raise ValueError("Cookie issues must be a list.")
+
+        if not all(isinstance(issue, str) for issue in issues):
+            raise ValueError("Each cookie issue must be a string.")
+
+    # --------------------------------
+    # Initialize scoring
+    # --------------------------------
 
     score = 100
     findings = []
 
-    # Severity-based deductions
     deductions = {
         "High": 15,
         "Medium": 8,
@@ -21,8 +64,6 @@ def calculate_security_score(scan_results):
     # --------------------------------
     # 1. Analyze security headers
     # --------------------------------
-
-    headers = scan_results.get("headers", {})
 
     for header, details in headers.items():
 
@@ -57,13 +98,10 @@ def calculate_security_score(scan_results):
     # 2. Analyze cookie security
     # --------------------------------
 
-    cookies = scan_results.get("cookies", [])
-
     for cookie in cookies:
 
         for issue in cookie.get("issues", []):
 
-            # Assign severity based on the missing attribute
             if "Secure" in issue or "HttpOnly" in issue:
                 severity = "Medium"
 
@@ -87,8 +125,6 @@ def calculate_security_score(scan_results):
     # --------------------------------
     # 3. Analyze TLS certificate status
     # --------------------------------
-
-    ssl_result = scan_results.get("ssl", {})
 
     ssl_status = ssl_result.get("status")
 
@@ -119,10 +155,8 @@ def calculate_security_score(scan_results):
     # --------------------------------
 
     for finding in findings:
-
         score -= deductions[finding["severity"]]
 
-    # Keep score between 0 and 100
     score = max(0, min(100, score))
 
     # --------------------------------
@@ -161,4 +195,3 @@ def calculate_security_score(scan_results):
         "severity_counts": severity_counts,
         "findings": findings
     }
-
