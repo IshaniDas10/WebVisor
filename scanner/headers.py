@@ -1,8 +1,11 @@
 
-import requests
-from urllib.parse import urljoin
+import ipaddress
+from urllib.parse import urljoin, urlsplit
 
-from scanner.url_validator import validate_url
+import certifi
+import urllib3
+
+from scanner.url_validator import resolve_public_addresses
 from scanner.analyzer import analyze_header
 from scanner.cookie_checker import analyze_cookies
 
@@ -35,38 +38,123 @@ SECURITY_HEADERS = {
 }
 
 
+def _request_pinned(url, hostname, port, validated_ip):
+    """
+    Connect directly to an IP address that has already been validated.
+
+    The original hostname is retained for the HTTP Host header,
+    HTTPS SNI, and TLS certificate hostname verification.
+    """
+
+    parsed = urlsplit(url)
+
+    # Build the HTTP request target without the hostname or fragment.
+    request_target = parsed.path or "/"
+
+    if parsed.query:
+        request_target += "?" + parsed.query
+
+    # Preserve the original hostname in the Host header.
+    try:
+        ip = ipaddress.ip_address(hostname)
+
+        if ip.version == 6:
+            host_header = f"[{hostname}]"
+        else:
+            host_header = hostname
+
+    except ValueError:
+        host_header = hostname
+
+    headers = {
+        "Host": host_header,
+        "User-Agent": "WebVisor/1.0"
+    }
+
+    if parsed.scheme == "https":
+
+        pool = urllib3.HTTPSConnectionPool(
+            host=validated_ip,
+            port=port,
+            server_hostname=hostname,
+            assert_hostname=hostname,
+            cert_reqs="CERT_REQUIRED",
+            ca_certs=certifi.where(),
+            timeout=urllib3.Timeout(total=10),
+            maxsize=1,
+            retries=False
+        )
+
+    else:
+
+        pool = urllib3.HTTPConnectionPool(
+            host=validated_ip,
+            port=port,
+            timeout=urllib3.Timeout(total=10),
+            maxsize=1,
+            retries=False
+        )
+
+    try:
+        response = pool.urlopen(
+            method="GET",
+            url=request_target,
+            headers=headers,
+            redirect=False,
+            retries=False,
+            preload_content=False,
+            timeout=urllib3.Timeout(total=10)
+        )
+
+        return response, pool
+
+    except Exception:
+        pool.close()
+        raise
+
+
 def scan_security_headers(url):
-
-    # Step 1: Validate the submitted URL
-    is_valid, message = validate_url(url)
-
-    if not is_valid:
-        return {"error": message}
 
     current_url = url
     response = None
+    connection_pool = None
 
     try:
-        # Step 2: Follow redirects manually
-        for _ in range(6):
 
-            # Validate every redirect destination
-            is_valid, message = validate_url(current_url)
+        # Follow redirects manually.
+        for redirect_number in range(6):
 
-            if not is_valid:
-                return {
-                    "error": f"Unsafe redirect blocked: {message}"
-                }
-
-            response = requests.get(
-                current_url,
-                timeout=10,
-                allow_redirects=False,
-                stream=True
+            # Resolve and validate the hostname for THIS request.
+            is_valid, message, hostname, port, addresses = (
+                resolve_public_addresses(current_url)
             )
 
-            # Step 3: Check for redirects
-            if response.status_code in (301, 302, 303, 307, 308):
+            if not is_valid:
+
+                if redirect_number > 0:
+                    return {
+                        "error": f"Unsafe redirect blocked: {message}"
+                    }
+
+                return {"error": message}
+
+            if not addresses:
+                return {
+                    "error": "Could not resolve the website hostname."
+                }
+
+            # Connect only to an IP returned by our validation step.
+            validated_ip = addresses[0][1]
+
+            response, connection_pool = _request_pinned(
+                current_url,
+                hostname,
+                port,
+                validated_ip
+            )
+
+            # Check whether the response is a redirect.
+            if response.status in (301, 302, 303, 307, 308):
 
                 location = response.headers.get("Location")
 
@@ -76,19 +164,27 @@ def scan_security_headers(url):
                 next_url = urljoin(current_url, location)
 
                 response.close()
+                connection_pool.close()
+
                 response = None
+                connection_pool = None
+
                 current_url = next_url
 
             else:
                 break
 
         else:
-            return {"error": "Too many redirects. Scan stopped."}
+            return {
+                "error": "Too many redirects. Scan stopped."
+            }
 
         if response is None:
-            return {"error": "Could not complete the request."}
+            return {
+                "error": "Could not complete the request."
+            }
 
-        # Step 4: Inspect and analyze security headers
+        # Analyze security headers.
         results = {}
 
         for header, details in SECURITY_HEADERS.items():
@@ -114,29 +210,27 @@ def scan_security_headers(url):
                     "recommendation": details["recommendation"]
                 }
 
-        # Step 5: Collect cookie security information
-        try:
-            set_cookie_headers = response.raw.headers.getlist(
-                "Set-Cookie"
-            )
-        except AttributeError:
-            set_cookie_headers = []
+        # Collect Set-Cookie headers.
+        set_cookie_headers = response.headers.getlist("Set-Cookie")
 
         cookie_results = analyze_cookies(set_cookie_headers)
 
-        # Step 6: Return the complete scan result
         return {
-            "status_code": response.status_code,
+            "status_code": response.status,
             "final_url": current_url,
             "headers": results,
             "cookies": cookie_results
         }
 
-    except requests.RequestException:
+    except (urllib3.exceptions.HTTPError, OSError, ValueError):
         return {
             "error": "Unable to connect to the target website."
         }
 
     finally:
+
         if response is not None:
             response.close()
+
+        if connection_pool is not None:
+            connection_pool.close()

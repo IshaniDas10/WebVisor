@@ -2,35 +2,72 @@
 from unittest.mock import MagicMock, patch
 
 import pytest
-import requests
+import urllib3
+from urllib3._collections import HTTPHeaderDict
 
 from scanner.headers import scan_security_headers, SECURITY_HEADERS
 
 
-def create_mock_response(status_code=200, headers=None):
-    """Create a fake HTTP response for scanner tests."""
+PUBLIC_IP = "93.184.216.34"
+
+
+def create_mock_response(status=200, headers=None):
+    """Create a fake urllib3 HTTP response."""
+
     response = MagicMock()
-
-    response.status_code = status_code
-    response.headers = headers or {}
-
-    response.raw.headers.getlist.return_value = []
+    response.status = status
+    response.headers = HTTPHeaderDict(headers or {})
+    response.close = MagicMock()
 
     return response
 
 
+def public_resolution(url):
+    """Return a simulated successful public DNS resolution."""
+
+    return (
+        True,
+        "URL is valid.",
+        "example.com",
+        443,
+        [(2, PUBLIC_IP)]
+    )
+
+
 def test_scanner_blocks_invalid_url():
-    with patch("scanner.headers.requests.get") as mock_get:
+
+    with patch(
+        "scanner.headers.resolve_public_addresses",
+        return_value=(
+            False,
+            "Private or non-public IP addresses are blocked.",
+            None,
+            None,
+            []
+        )
+    ), patch("scanner.headers._request_pinned") as mock_request:
+
         result = scan_security_headers("http://127.0.0.1")
 
     assert "error" in result
-    mock_get.assert_not_called()
+    mock_request.assert_not_called()
 
 
-@patch("scanner.headers.requests.get")
-def test_scanner_detects_missing_security_headers(mock_get):
+@patch("scanner.headers._request_pinned")
+@patch("scanner.headers.resolve_public_addresses")
+def test_scanner_detects_missing_security_headers(
+    mock_resolve,
+    mock_request
+):
+
+    mock_resolve.return_value = public_resolution(
+        "https://example.com"
+    )
+
     response = create_mock_response()
-    mock_get.return_value = response
+    pool = MagicMock()
+
+    mock_request.return_value = (response, pool)
 
     result = scan_security_headers("https://example.com")
 
@@ -41,53 +78,102 @@ def test_scanner_detects_missing_security_headers(mock_get):
         assert result["headers"][header]["status"] == "Missing"
 
     assert result["cookies"] == []
+
+    mock_request.assert_called_once_with(
+        "https://example.com",
+        "example.com",
+        443,
+        PUBLIC_IP
+    )
+
     response.close.assert_called_once()
+    pool.close.assert_called_once()
 
 
-@patch("scanner.headers.requests.get")
-def test_scanner_handles_connection_error(mock_get):
-    mock_get.side_effect = requests.RequestException(
+@patch("scanner.headers._request_pinned")
+@patch("scanner.headers.resolve_public_addresses")
+def test_scanner_handles_connection_error(
+    mock_resolve,
+    mock_request
+):
+
+    mock_resolve.return_value = public_resolution(
+        "https://example.com"
+    )
+
+    mock_request.side_effect = urllib3.exceptions.HTTPError(
         "Connection failed"
     )
 
     result = scan_security_headers("https://example.com")
 
-    assert "error" in result
     assert result["error"] == (
         "Unable to connect to the target website."
     )
 
 
-@patch("scanner.headers.requests.get")
-def test_scanner_blocks_unsafe_redirect(mock_get):
-    response = create_mock_response(
-        status_code=302,
+@patch("scanner.headers._request_pinned")
+@patch("scanner.headers.resolve_public_addresses")
+def test_scanner_blocks_unsafe_redirect(
+    mock_resolve,
+    mock_request
+):
+
+    mock_resolve.side_effect = [
+        public_resolution("https://example.com"),
+        (
+            False,
+            "Private or non-public IP addresses are blocked.",
+            None,
+            None,
+            []
+        )
+    ]
+
+    redirect_response = create_mock_response(
+        status=302,
         headers={"Location": "http://127.0.0.1"}
     )
 
-    mock_get.return_value = response
+    pool = MagicMock()
+
+    mock_request.return_value = (redirect_response, pool)
 
     result = scan_security_headers("https://example.com")
 
     assert "error" in result
     assert "Unsafe redirect blocked" in result["error"]
 
-    mock_get.assert_called_once()
-    response.close.assert_called_once()
+    mock_request.assert_called_once()
+    redirect_response.close.assert_called_once()
+    pool.close.assert_called_once()
 
 
-@patch("scanner.headers.requests.get")
-def test_scanner_follows_safe_redirect(mock_get):
+@patch("scanner.headers._request_pinned")
+@patch("scanner.headers.resolve_public_addresses")
+def test_scanner_follows_safe_redirect(
+    mock_resolve,
+    mock_request
+):
+
+    mock_resolve.side_effect = [
+        public_resolution("https://example.com"),
+        public_resolution("https://example.com/home")
+    ]
+
     redirect_response = create_mock_response(
-        status_code=302,
+        status=302,
         headers={"Location": "https://example.com/home"}
     )
 
-    final_response = create_mock_response(status_code=200)
+    final_response = create_mock_response(status=200)
 
-    mock_get.side_effect = [
-        redirect_response,
-        final_response
+    redirect_pool = MagicMock()
+    final_pool = MagicMock()
+
+    mock_request.side_effect = [
+        (redirect_response, redirect_pool),
+        (final_response, final_pool)
     ]
 
     result = scan_security_headers("https://example.com")
@@ -95,6 +181,11 @@ def test_scanner_follows_safe_redirect(mock_get):
     assert result["status_code"] == 200
     assert result["final_url"] == "https://example.com/home"
 
-    assert mock_get.call_count == 2
+    assert mock_request.call_count == 2
+    assert mock_resolve.call_count == 2
+
     redirect_response.close.assert_called_once()
+    redirect_pool.close.assert_called_once()
+
     final_response.close.assert_called_once()
+    final_pool.close.assert_called_once()

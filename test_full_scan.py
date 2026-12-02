@@ -1,63 +1,171 @@
 
+from unittest.mock import patch
+
 from scanner.scan_engine import run_full_scan
 
 
-target = "https://example.com"
+def create_mock_scan_results():
+    return {
+        "final_url": "https://example.com",
+        "status_code": 200,
+        "headers": {
+            "Content-Security-Policy": {
+                "status": "Missing"
+            },
+            "Strict-Transport-Security": {
+                "status": "Missing"
+            }
+        },
+        "cookies": [
+            {
+                "name": "session",
+                "status": "Secure"
+            }
+        ]
+    }
 
-report = run_full_scan(target)
+
+def create_mock_ssl_results():
+    return {
+        "status": "Valid",
+        "hostname": "example.com",
+        "expiry_date": "2027-12-01T00:00:00+00:00",
+        "days_remaining": 365,
+        "message": "TLS certificate verified successfully."
+    }
 
 
-print("\n========== WEBVISOR FULL SECURITY REPORT ==========")
+def create_mock_risk_results():
+    return {
+        "score": 70,
+        "rating": "Needs Improvement",
+        "total_findings": 2,
+        "findings": [
+            {
+                "issue": "Missing CSP",
+                "severity": "High",
+                "recommendation": "Configure Content-Security-Policy."
+            },
+            {
+                "issue": "Missing HSTS",
+                "severity": "High",
+                "recommendation": "Enable HTTP Strict Transport Security."
+            }
+        ]
+    }
 
-if "error" in report:
 
-    print("Scan failed:", report["error"])
+@patch("scanner.scan_engine.calculate_security_score")
+@patch("scanner.scan_engine.check_ssl")
+@patch("scanner.scan_engine.scan_security_headers")
+def test_full_scan_success(
+    mock_headers,
+    mock_ssl,
+    mock_risk
+):
+    mock_headers.return_value = create_mock_scan_results()
+    mock_ssl.return_value = create_mock_ssl_results()
+    mock_risk.return_value = create_mock_risk_results()
 
-else:
+    report = run_full_scan("https://example.com")
 
-    print("\nTarget:", report["target"])
-    print("HTTP Status:", report["status_code"])
+    assert report["target"] == "https://example.com"
+    assert report["status_code"] == 200
 
-    # TLS results
-    print("\n========== TLS SECURITY ==========")
+    assert "headers" in report
+    assert "cookies" in report
+    assert "ssl" in report
+    assert "risk" in report
 
-    print("Status:", report["ssl"].get("status"))
-    print("Hostname:", report["ssl"].get("hostname"))
-    print("Expiry Date:", report["ssl"].get("expiry_date"))
-    print("Days Remaining:", report["ssl"].get("days_remaining"))
+    assert report["ssl"]["status"] == "Valid"
+    assert report["risk"]["score"] == 70
+    assert report["risk"]["total_findings"] == 2
 
-    # Risk assessment
-    print("\n========== RISK ASSESSMENT ==========")
+    mock_headers.assert_called_once_with("https://example.com")
+    mock_ssl.assert_called_once_with("https://example.com")
+    mock_risk.assert_called_once()
 
-    print("Score:", report["risk"]["score"], "/ 100")
-    print("Rating:", report["risk"]["rating"])
-    print("Total Findings:", report["risk"]["total_findings"])
 
-    # Header summary
-    print("\n========== SECURITY HEADERS ==========")
+@patch("scanner.scan_engine.calculate_security_score")
+@patch("scanner.scan_engine.check_ssl")
+@patch("scanner.scan_engine.scan_security_headers")
+def test_full_scan_stops_when_http_scan_fails(
+    mock_headers,
+    mock_ssl,
+    mock_risk
+):
+    mock_headers.return_value = {
+        "error": "Unable to connect to the target website."
+    }
 
-    for header, details in report["headers"].items():
-        print(header, ":", details["status"])
+    report = run_full_scan("https://example.com")
 
-    # Cookie summary
-    print("\n========== COOKIE SECURITY ==========")
+    assert "error" in report
+    assert report["error"] == (
+        "Unable to connect to the target website."
+    )
 
-    if not report["cookies"]:
-        print("No cookies detected.")
+    mock_ssl.assert_not_called()
+    mock_risk.assert_not_called()
 
-    else:
-        for cookie in report["cookies"]:
-            print(
-                cookie["name"],
-                ":",
-                cookie["status"]
-            )
 
-    # Findings
-    print("\n========== SECURITY FINDINGS ==========")
+@patch("scanner.scan_engine.calculate_security_score")
+@patch("scanner.scan_engine.check_ssl")
+@patch("scanner.scan_engine.scan_security_headers")
+def test_full_scan_uses_final_redirected_url(
+    mock_headers,
+    mock_ssl,
+    mock_risk
+):
+    scan_results = create_mock_scan_results()
+    scan_results["final_url"] = "https://example.com/home"
 
-    for finding in report["risk"]["findings"]:
+    mock_headers.return_value = scan_results
+    mock_ssl.return_value = create_mock_ssl_results()
+    mock_risk.return_value = create_mock_risk_results()
 
-        print("\nIssue:", finding["issue"])
-        print("Severity:", finding["severity"])
-        print("Recommendation:", finding["recommendation"])
+    report = run_full_scan("https://example.com")
+
+    assert report["target"] == "https://example.com/home"
+    mock_ssl.assert_called_once_with("https://example.com/home")
+
+
+@patch("scanner.scan_engine.calculate_security_score")
+@patch("scanner.scan_engine.check_ssl")
+@patch("scanner.scan_engine.scan_security_headers")
+def test_full_scan_includes_cookies_and_findings(
+    mock_headers,
+    mock_ssl,
+    mock_risk
+):
+    mock_headers.return_value = create_mock_scan_results()
+    mock_ssl.return_value = create_mock_ssl_results()
+    mock_risk.return_value = create_mock_risk_results()
+
+    report = run_full_scan("https://example.com")
+
+    assert len(report["cookies"]) == 1
+    assert report["cookies"][0]["name"] == "session"
+
+    assert len(report["risk"]["findings"]) == 2
+    assert report["risk"]["findings"][0]["severity"] == "High"
+
+
+@patch("scanner.scan_engine.calculate_security_score")
+@patch("scanner.scan_engine.check_ssl")
+@patch("scanner.scan_engine.scan_security_headers")
+def test_full_scan_handles_empty_cookies(
+    mock_headers,
+    mock_ssl,
+    mock_risk
+):
+    scan_results = create_mock_scan_results()
+    scan_results["cookies"] = []
+
+    mock_headers.return_value = scan_results
+    mock_ssl.return_value = create_mock_ssl_results()
+    mock_risk.return_value = create_mock_risk_results()
+
+    report = run_full_scan("https://example.com")
+
+    assert report["cookies"] == []
