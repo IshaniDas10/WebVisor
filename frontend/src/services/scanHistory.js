@@ -29,6 +29,10 @@ export function saveScanReport(report) {
 
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(updatedHistory));
+
+    // Notify other components that scan history has changed.
+    window.dispatchEvent(new Event("webvisor-scan-history-updated"));
+
     return record;
   } catch (error) {
     console.error("Could not save scan history:", error);

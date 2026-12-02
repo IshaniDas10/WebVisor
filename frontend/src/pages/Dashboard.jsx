@@ -1,5 +1,5 @@
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import {
   ShieldCheck,
@@ -17,7 +17,25 @@ import { getScanHistory } from "../services/scanHistory";
 
 function Dashboard() {
   const navigate = useNavigate();
-  const [scans] = useState(getScanHistory);
+  const [scans, setScans] = useState(getScanHistory);
+
+  useEffect(() => {
+    function refreshScanHistory() {
+      setScans(getScanHistory());
+    }
+
+    window.addEventListener(
+      "webvisor-scan-history-updated",
+      refreshScanHistory
+    );
+
+    return () => {
+      window.removeEventListener(
+        "webvisor-scan-history-updated",
+        refreshScanHistory
+      );
+    };
+  }, []);
 
   const totalScans = scans.length;
 

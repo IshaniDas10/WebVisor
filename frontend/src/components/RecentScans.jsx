@@ -1,12 +1,30 @@
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Globe, ArrowUpRight } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { getScanHistory } from "../services/scanHistory";
 
 function RecentScans() {
-  const [scans] = useState(getScanHistory);
+  const [scans, setScans] = useState(getScanHistory);
   const navigate = useNavigate();
+
+  useEffect(() => {
+    function refreshScanHistory() {
+      setScans(getScanHistory());
+    }
+
+    window.addEventListener(
+      "webvisor-scan-history-updated",
+      refreshScanHistory
+    );
+
+    return () => {
+      window.removeEventListener(
+        "webvisor-scan-history-updated",
+        refreshScanHistory
+      );
+    };
+  }, []);
 
   return (
     <section className="panel recent-panel">

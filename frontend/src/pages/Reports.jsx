@@ -1,12 +1,30 @@
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Globe, ArrowUpRight, Download } from "lucide-react";
 import jsPDF from "jspdf";
 import { getScanHistory } from "../services/scanHistory";
 
 function Reports() {
-  const [reports] = useState(getScanHistory);
+  const [reports, setReports] = useState(getScanHistory);
   const [selectedReport, setSelectedReport] = useState(null);
+
+  useEffect(() => {
+    function refreshReports() {
+      setReports(getScanHistory());
+    }
+
+    window.addEventListener(
+      "webvisor-scan-history-updated",
+      refreshReports
+    );
+
+    return () => {
+      window.removeEventListener(
+        "webvisor-scan-history-updated",
+        refreshReports
+      );
+    };
+  }, []);
 
   function exportJSON(item) {
     if (!item) return;
