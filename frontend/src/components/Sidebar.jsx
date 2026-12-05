@@ -5,6 +5,7 @@ import {
   LayoutDashboard,
   ScanSearch,
   FileBarChart,
+  GitCompareArrows,
   Settings,
   CircleHelp,
   Activity
@@ -13,7 +14,8 @@ import {
 const navigation = [
   { name: "Dashboard", path: "/", icon: LayoutDashboard },
   { name: "Scanner", path: "/scanner", icon: ScanSearch },
-  { name: "Reports", path: "/reports", icon: FileBarChart }
+  { name: "Reports", path: "/reports", icon: FileBarChart },
+  { name: "Compare", path: "/compare", icon: GitCompareArrows }
 ];
 
 function Sidebar() {
