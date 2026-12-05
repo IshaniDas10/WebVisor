@@ -22,9 +22,9 @@ const navigation = [
 
 function Sidebar() {
   return (
-    <aside className="sidebar">
+    <aside className="sidebar" aria-label="Main sidebar">
       <div className="brand">
-        <div className="brand-icon">
+        <div className="brand-icon" aria-hidden="true">
           <ShieldCheck size={25} />
         </div>
         <div>
@@ -35,17 +35,19 @@ function Sidebar() {
 
       <div className="sidebar-label">WORKSPACE</div>
 
-      <nav className="navigation">
+      <nav className="navigation" aria-label="Main navigation">
         {navigation.map(({ name, path, icon: Icon }) => (
           <NavLink
             key={path}
             to={path}
             end={path === "/"}
+            aria-label={name}
+            title={name}
             className={({ isActive }) =>
               `nav-link ${isActive ? "active" : ""}`
             }
           >
-            <Icon size={19} />
+            <Icon size={19} aria-hidden="true" />
             <span>{name}</span>
           </NavLink>
         ))}
@@ -53,7 +55,7 @@ function Sidebar() {
 
       <div className="sidebar-bottom">
         <div className="system-card">
-          <div className="system-icon">
+          <div className="system-icon" aria-hidden="true">
             <Activity size={17} />
           </div>
           <div>
@@ -63,13 +65,18 @@ function Sidebar() {
           <span className="status-dot" />
         </div>
 
-        <a className="nav-link secondary-link" href="mailto:support@webvisor.local">
-          <CircleHelp size={18} />
-          <span>Help & Support</span>
+        <a
+          className="nav-link secondary-link"
+          href="mailto:support@webvisor.local"
+          aria-label="Help and Support"
+          title="Help and Support"
+        >
+          <CircleHelp size={18} aria-hidden="true" />
+          <span>Help &amp; Support</span>
         </a>
 
         <div className="sidebar-footer">
-          <Settings size={15} />
+          <Settings size={15} aria-hidden="true" />
           <span>WebVisor · v1.0.0</span>
         </div>
       </div>
